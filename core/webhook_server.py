@@ -30,6 +30,7 @@ class InstructionWebhook:
         token: str = WEBHOOK_TOKEN,
         reply_url: str = NONCODING_REPLY_WEBHOOK_URL,
         reply_token: str = NONCODING_REPLY_WEBHOOK_TOKEN,
+        on_instruction=None,
     ):
         if not token:
             raise ValueError("WEBHOOK_TOKEN is required to enable the instruction webhook.")
@@ -37,6 +38,7 @@ class InstructionWebhook:
         self.token = token
         self.reply_url = reply_url.strip()
         self.reply_token = reply_token
+        self.on_instruction = on_instruction
         self._job_lock = threading.Lock()
         self._server = ThreadingHTTPServer((host, port), self._handler_class())
         self._server.daemon_threads = True
@@ -108,6 +110,8 @@ class InstructionWebhook:
                 if not service._job_lock.acquire(blocking=False):
                     self._respond(409, {"error": "another instruction is already running"})
                     return
+                if service.on_instruction:
+                    service.on_instruction(instruction)
                 worker = threading.Thread(
                     target=service._run_instruction,
                     args=(instruction,),

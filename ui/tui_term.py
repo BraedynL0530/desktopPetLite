@@ -1,7 +1,13 @@
 import os
+import queue
+import random
 import sys
 import time
 import psutil
+try:
+    import curses
+except ImportError:
+    curses = None
 
 from core.config import LOCK_FILE, CAT_NAME, WEBHOOK_TOKEN
 from core.personality import PersonalityEngine
@@ -10,6 +16,7 @@ from core.llm_client import LintLLMClient
 from core.obsidian_mcp import ObsidianMCP
 from core.webhook_server import InstructionWebhook
 from core.pi_agent import PiDevBridge
+from core.workspace import find_project_root
 
 
 SLEEPING_CAT_FRAMES = (
@@ -30,16 +37,24 @@ ZZZzz /,`.-'`'    -.  ;-;;,_
 
 class NativeTerminalTUI:
     def __init__(self):
+        target_dir = os.getenv("LINT_WORKSPACE", os.getcwd())
+        self.workspace_root = find_project_root(target_dir)
+        os.environ["LINT_WORKSPACE"] = self.workspace_root
+        self.prompt_events = queue.Queue()
+        self.interactive = False
         self.personality = PersonalityEngine()
         self.shell = PersistentShell(tui_callback=self.async_passive_lint_print)
         self.llm = LintLLMClient()
         self.obsidian = ObsidianMCP()
-        self.webhook = InstructionWebhook(self.llm) if WEBHOOK_TOKEN else None
+        self.webhook = (
+            InstructionWebhook(
+                self.llm,
+                on_instruction=lambda _instruction: self.prompt_events.put("prompt"),
+            )
+            if WEBHOOK_TOKEN
+            else None
+        )
         self.mascot_frame = 0
-
-        # Dynamically lock to the execution directory passed by lint.bat
-        target_dir = os.getenv("LINT_WORKSPACE", os.getcwd())
-        self.workspace_root = os.path.realpath(target_dir)
 
         self.cat_bubble = "sleeping lightly. type a command when ready."
         self.task_count = "4/5"
@@ -56,6 +71,8 @@ class NativeTerminalTUI:
 
     def async_passive_lint_print(self, lint_tip: str):
         self.cat_bubble = lint_tip
+        if self.interactive:
+            return
         sys.stdout.write("\033[s")
         sys.stdout.write("\033[7A\033[G")
         self._write_mascot(self.mascot_frame)
@@ -136,6 +153,18 @@ class NativeTerminalTUI:
         self.acquire_lock()
         if self.webhook:
             self.webhook.start()
+        if curses is not None and sys.stdin.isatty() and sys.stdout.isatty():
+            self.interactive = True
+            try:
+                curses.wrapper(self._interactive_loop)
+            finally:
+                self.interactive = False
+                if self.webhook:
+                    self.webhook.close()
+                self.shell.close()
+                self.release_lock()
+            return
+
         self.draw_static_box()
         self.play_sleeping_cat()
 
@@ -263,7 +292,184 @@ class NativeTerminalTUI:
 
         if self.webhook:
             self.webhook.close()
+        self.shell.close()
         self.release_lock()
+
+    def _interactive_loop(self, screen):
+        curses.curs_set(0)
+        screen.keypad(True)
+        screen.timeout(200)
+        actions = [
+            "Project task (whole project)",
+            "Chat",
+            "Explain a topic",
+            "Run a shell command",
+            "Obsidian daily summary",
+            "Show memory",
+            "Clear memory",
+            "Quit",
+        ]
+        selected = 0
+        next_flick = time.monotonic() + random.randint(3, 8)
+        flick_frames = []
+        status = "Select an action; Enter runs it, q quits."
+
+        while True:
+            while True:
+                try:
+                    self.prompt_events.get_nowait()
+                except queue.Empty:
+                    break
+                flick_frames = [1, 0, 2, 0]
+
+            if flick_frames:
+                self.mascot_frame = flick_frames.pop(0)
+                next_flick = time.monotonic() + random.randint(3, 8)
+            elif time.monotonic() >= next_flick:
+                choices = [frame for frame in range(3) if frame != self.mascot_frame]
+                self.mascot_frame = random.choice(choices)
+                next_flick = time.monotonic() + random.randint(3, 8)
+
+            self._draw_interactive_menu(screen, actions, selected, status)
+            key = screen.getch()
+            if key in (curses.KEY_UP, ord("k")):
+                selected = (selected - 1) % len(actions)
+            elif key in (curses.KEY_DOWN, ord("j")):
+                selected = (selected + 1) % len(actions)
+            elif key in (ord("q"), 27):
+                return
+            elif key in (curses.KEY_ENTER, 10, 13):
+                action = actions[selected]
+                if action == "Quit":
+                    return
+                if action == "Clear memory" and not self._confirm_clear_memory(screen):
+                    status = "Memory clear cancelled."
+                    continue
+                prompt = self._read_action_prompt(screen, action)
+                if prompt is None:
+                    status = "Cancelled."
+                    continue
+                if prompt:
+                    status = "Prompt received; working..."
+                    self._animate_prompt(screen, actions, selected, status)
+                status = self._run_interactive_action(screen, action, prompt)
+                next_flick = time.monotonic() + random.randint(3, 8)
+
+    def _draw_interactive_menu(self, screen, actions, selected, status):
+        screen.erase()
+        height, width = screen.getmaxyx()
+        row = 0
+        for line in SLEEPING_CAT_FRAMES[self.mascot_frame].splitlines():
+            if row < height:
+                screen.addnstr(row, 2, line, max(0, width - 4))
+            row += 1
+        row += 1
+        if row < height:
+            screen.addnstr(
+                row, 2, f"{CAT_NAME} | project: {self.workspace_root}",
+                max(0, width - 4),
+            )
+        row += 2
+        for index, action in enumerate(actions):
+            if row >= height - 3:
+                break
+            marker = " > " if index == selected else "   "
+            if index == selected:
+                screen.attron(curses.A_REVERSE)
+            screen.addnstr(row, 2, marker + action, max(0, width - 4))
+            if index == selected:
+                screen.attroff(curses.A_REVERSE)
+            row += 1
+        if height >= 2:
+            screen.addnstr(height - 2, 2, status, max(0, width - 4))
+            screen.addnstr(
+                height - 1, 2, "↑/↓ or j/k select  Enter run  q quit",
+                max(0, width - 4),
+            )
+        screen.refresh()
+
+    def _animate_prompt(self, screen, actions, selected, status):
+        for frame in (1, 0, 2, 0):
+            self.mascot_frame = frame
+            self._draw_interactive_menu(screen, actions, selected, status)
+            time.sleep(0.08)
+
+    def _confirm_clear_memory(self, screen):
+        height, width = screen.getmaxyx()
+        row = max(0, height - 3)
+        screen.move(row, 2)
+        screen.clrtoeol()
+        screen.addnstr(
+            row, 2, "Clear local memory? Press y to confirm; any other key cancels.",
+            max(1, width - 4),
+        )
+        screen.refresh()
+        return screen.getch() in (ord("y"), ord("Y"))
+
+    def _read_action_prompt(self, screen, action):
+        prompts = {
+            "Project task (whole project)": "Project task: ",
+            "Chat": "Message: ",
+            "Explain a topic": "Topic: ",
+            "Run a shell command": "Shell command: ",
+        }
+        prompt = prompts.get(action)
+        if prompt is None:
+            return ""
+        height, width = screen.getmaxyx()
+        row = max(0, height - 3)
+        screen.move(row, 2)
+        screen.clrtoeol()
+        screen.addstr(row, 2, prompt)
+        screen.refresh()
+        curses.echo()
+        try:
+            value = screen.getstr(
+                row, min(2 + len(prompt), max(0, width - 1)), 2000
+            )
+        finally:
+            curses.noecho()
+        value = value.decode("utf-8", errors="replace").strip()
+        return value or None
+
+    def _run_interactive_action(self, screen, action, prompt):
+        curses.def_prog_mode()
+        curses.endwin()
+        print()
+        try:
+            if action == "Project task (whole project)":
+                print(self.llm.run_multi_file_agent(prompt))
+            elif action == "Chat":
+                print(self.llm.ask_cat(prompt))
+            elif action == "Explain a topic":
+                self._print_explain_storyboard(
+                    self.llm.explain_storyboard(prompt, extra_context="mode=explain")
+                )
+            elif action == "Run a shell command":
+                print(self.shell.execute_command(prompt))
+            elif action == "Obsidian daily summary":
+                success = self.obsidian.create_daily_summary(self.llm)
+                print(
+                    "Daily summary created."
+                    if success else "Daily summary failed."
+                )
+            elif action == "Show memory":
+                print(self.llm.memory_show())
+            elif action == "Clear memory":
+                print(self.llm.memory_clear())
+        except Exception as exc:
+            print(f"Action failed: {exc}")
+        print("\nPress Enter to return to the menu.")
+        try:
+            input()
+        except (EOFError, KeyboardInterrupt):
+            pass
+        curses.reset_prog_mode()
+        curses.curs_set(0)
+        screen.keypad(True)
+        screen.timeout(200)
+        screen.clear()
+        return f"Finished: {action}"
 
 
 if __name__ == "__main__":

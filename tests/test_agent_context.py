@@ -20,7 +20,8 @@ class MockResponse:
                             {
                                 "text": (
                                     '{"app.py": "print(2)", '
-                                    '"other.py": "print(3)"}'
+                                    '"other.py": "print(3)", '
+                                    '"src/features/ui/pet.py": "print(4)"}'
                                 )
                             }
                         ]
@@ -37,6 +38,10 @@ class TestAgentContext(unittest.TestCase):
                 handle.write("print(1)")
             with open(os.path.join(workspace, "other.py"), "w", encoding="utf-8") as handle:
                 handle.write("print(0)")
+            nested_dir = os.path.join(workspace, "src", "features", "ui")
+            os.makedirs(nested_dir)
+            with open(os.path.join(nested_dir, "pet.py"), "w", encoding="utf-8") as handle:
+                handle.write("print(0)")
             with open(os.path.join(workspace, ".env"), "w", encoding="utf-8") as handle:
                 handle.write("API_KEY=never-send-this")
             with open(
@@ -51,6 +56,11 @@ class TestAgentContext(unittest.TestCase):
                     self.assertEqual(handle.read(), "print(2)")
                 with open(os.path.join(root, "other.py"), encoding="utf-8") as handle:
                     self.assertEqual(handle.read(), "print(3)")
+                with open(
+                    os.path.join(root, "src", "features", "ui", "pet.py"),
+                    encoding="utf-8",
+                ) as handle:
+                    self.assertEqual(handle.read(), "print(4)")
                 return TestRunResult("passed", "Tests passed (1 test).")
 
             def fake_post(url, headers=None, json=None, timeout=0):
@@ -82,6 +92,11 @@ class TestAgentContext(unittest.TestCase):
             self.assertNotIn("generated-noise", captured["prompt"])
             with open(os.path.join(workspace, "app.py"), encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), "print(2)")
+            with open(
+                os.path.join(workspace, "src", "features", "ui", "pet.py"),
+                encoding="utf-8",
+            ) as handle:
+                self.assertEqual(handle.read(), "print(4)")
 
     def test_agent_rejects_mutation_outside_workspace(self):
         with tempfile.TemporaryDirectory() as workspace, tempfile.TemporaryDirectory() as memory:

@@ -82,6 +82,15 @@ class PersistentShell:
 
         return output
 
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+
     def _passive_lint_debounce_worker(self):
         """Monitors system idle state. Triggers passive linting only after 15s of pure silence."""
         while True:
