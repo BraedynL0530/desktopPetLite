@@ -92,6 +92,16 @@ GUI mode requires a desktop session with display support and dependencies from
 
 ## TUI Command Model
 
+The TUI is keyboard-driven: use Up/Down (or `j`/`k`) to select a built-in
+action and Enter to run it. `Project task (whole project)` accepts a natural
+language request and lets the coding agent work across nested project
+directories; output paths are project-root-relative and writes are blocked
+outside the detected/configured root. The root is found from the repository
+when launched in a subdirectory, or can be explicitly set with
+`LINT_WORKSPACE`.
+The sleeping-cat logo flicks its tail at randomized intervals while idle and
+does a short up/neutral/down/neutral animation when a prompt arrives.
+
 ### Normal Commands
 
 Any command that does not match an agent command prefix is executed in the persistent shell backend.
@@ -179,6 +189,8 @@ published on localhost by default.
 The project directory is mounted at `/workspace`; use `modify <instruction>`
 inside the TUI to make host-persistent edits and run the complete test suite
 inside the container. Shell commands also start in `/workspace`.
+When launched in a terminal, the selectable TUI menu is used; non-interactive
+stdin keeps the plain command loop for scripts and containers.
 
 To run the MCP server in Docker:
 ```bash

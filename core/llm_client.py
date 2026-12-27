@@ -15,6 +15,7 @@ from core.config import (
 from core.memory_store import LintMemoryStore
 from core.prompt_config import load_prompts
 from core.test_runner import TestRunResult, run_workspace_tests
+from core.workspace import find_project_root, is_within_workspace, resolve_workspace_path
 
 
 class LintLLMClient:
@@ -297,7 +298,9 @@ class LintLLMClient:
         if not self.gemini_key:
             return "Error: Gemini API key is required to modify workspace files."
 
-        workspace_root = os.path.realpath(os.getenv("LINT_WORKSPACE", os.getcwd()))
+        workspace_root = find_project_root(
+            os.getcwd(), os.getenv("LINT_WORKSPACE")
+        )
         allowed_extensions = {
             ".css", ".html", ".js", ".json", ".md", ".py", ".sh", ".sql",
             ".toml", ".ts", ".tsx", ".txt", ".yaml", ".yml",
@@ -310,12 +313,6 @@ class LintLLMClient:
             ".env", "ex.env", ".lint_memory.json", ".sandbox_mutations.json",
         }
         project_files = {}
-        def is_within_workspace(path):
-            try:
-                return os.path.commonpath([workspace_root, path]) == workspace_root
-            except ValueError:
-                return False
-
         candidates = []
         for root, dirs, files in os.walk(workspace_root):
             dirs[:] = sorted(d for d in dirs if d not in excluded_dirs)
@@ -337,7 +334,7 @@ class LintLLMClient:
         context_parts = []
         context_chars = 0
         for path in candidates:
-            if not is_within_workspace(os.path.realpath(path)):
+            if not is_within_workspace(workspace_root, path):
                 continue
             relative_path = os.path.relpath(path, workspace_root).replace(os.sep, "/")
             try:
@@ -362,6 +359,9 @@ class LintLLMClient:
         prompt = (
             f"{self.prompts['coding']}\n\n"
             f"{self.prompts['testing']}\n\n"
+            "The supplied workspace is the project-root boundary. "
+            "Use project-root-relative paths, including nested directories; "
+            "never read or write outside this root.\n\n"
             f"User instruction:\n{instruction}\n\n"
             "Respond with a JSON object mapping safe, workspace-relative file paths "
             "to complete file contents."
@@ -401,6 +401,8 @@ class LintLLMClient:
                     part in {"", ".", ".."} for part in normalized.split("/")
                 ):
                     return f"Error: Refusing unsafe workspace path: {filepath}"
+                if any(part in excluded_dirs for part in normalized.split("/")):
+                    return f"Error: Refusing excluded project path: {filepath}"
                 if (
                     os.path.basename(normalized).lower() in excluded_files
                     or os.path.basename(normalized).lower().startswith(".env")
@@ -411,8 +413,9 @@ class LintLLMClient:
                     and os.path.basename(normalized).lower() not in {"dockerfile", ".gitignore"}
                 ):
                     return f"Error: Refusing unsupported file type: {filepath}"
-                target = os.path.realpath(os.path.join(workspace_root, normalized))
-                if not is_within_workspace(target):
+                try:
+                    target = resolve_workspace_path(workspace_root, normalized)
+                except ValueError:
                     return f"Error: Refusing unsafe workspace path: {filepath}"
                 relative_target = os.path.relpath(target, workspace_root).replace(os.sep, "/")
                 if os.path.exists(target) and relative_target not in project_files:

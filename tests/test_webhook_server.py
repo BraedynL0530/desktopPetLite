@@ -22,7 +22,14 @@ class FakeLLM:
 class TestInstructionWebhook(unittest.TestCase):
     def test_requires_auth_and_accepts_instruction(self):
         client = FakeLLM()
-        webhook = InstructionWebhook(client, host="127.0.0.1", port=0, token="secret")
+        prompt_received = Event()
+        webhook = InstructionWebhook(
+            client,
+            host="127.0.0.1",
+            port=0,
+            token="secret",
+            on_instruction=lambda _instruction: prompt_received.set(),
+        )
         webhook.start()
         base_url = f"http://127.0.0.1:{webhook.address[1]}"
         try:
@@ -43,6 +50,7 @@ class TestInstructionWebhook(unittest.TestCase):
             self.assertEqual(accepted.status_code, 202)
             self.assertEqual(accepted.json(), {"accepted": True})
             self.assertTrue(client.started.wait(2))
+            self.assertTrue(prompt_received.wait(2))
             self.assertEqual(client.instructions, ["change the app"])
         finally:
             webhook.close()
