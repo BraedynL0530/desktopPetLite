@@ -11,6 +11,23 @@ from core.obsidian_mcp import ObsidianMCP
 from core.webhook_server import InstructionWebhook
 from core.pi_agent import PiDevBridge
 
+
+SLEEPING_CAT_FRAMES = (
+    r"""      |\      _,,,---,,_
+ZZZzz /,`.-'`'    -.  ;-;;,_
+     |,4-  ) )-,_. ,\ (  `'-'
+    '---''(_/--'  `-'\_)""",
+    r"""      |\      _,,,---,,_      _
+ZZZzz /,`.-'`'    -.  ;-;;,__/ )
+     |,4-  ) )-,_. ,\ (  `'--'
+    '---''(_/--'  `-'\_)""",
+    r"""      |\      _,,,---,,_
+ZZZzz /,`.-'`'    -.  ;-;;,_
+     |,4-  ) )-,_. ,\ (  `'--.
+    '---''(_/--'  `-'\_)    \_)""",
+)
+
+
 class NativeTerminalTUI:
     def __init__(self):
         self.personality = PersonalityEngine()
@@ -18,12 +35,13 @@ class NativeTerminalTUI:
         self.llm = LintLLMClient()
         self.obsidian = ObsidianMCP()
         self.webhook = InstructionWebhook(self.llm) if WEBHOOK_TOKEN else None
+        self.mascot_frame = 0
 
         # Dynamically lock to the execution directory passed by lint.bat
         target_dir = os.getenv("LINT_WORKSPACE", os.getcwd())
         self.workspace_root = os.path.realpath(target_dir)
 
-        self.cat_bubble = "sandbox engine online. ready to burn code on the pi."
+        self.cat_bubble = "sleeping lightly. type a command when ready."
         self.task_count = "4/5"
         self.bridge = PiDevBridge(workspace_root=self.workspace_root)
 
@@ -40,12 +58,17 @@ class NativeTerminalTUI:
         self.cat_bubble = lint_tip
         sys.stdout.write("\033[s")
         sys.stdout.write("\033[7A\033[G")
-        sys.stdout.write(f"    /\\_/\\    ( {self.cat_bubble.ljust(54)} )\n")
+        self._write_mascot(self.mascot_frame)
         sys.stdout.write("\033[u")
         sys.stdout.flush()
 
+    def _write_mascot(self, frame_index: int):
+        sys.stdout.write(SLEEPING_CAT_FRAMES[frame_index])
+        sys.stdout.write(f"\n    ( {self.cat_bubble[:54].ljust(54)} )\n")
+
     def draw_static_box(self):
-        os.system("cls" if sys.platform == "win32" else "clear")
+        if sys.stdout.isatty():
+            sys.stdout.write("\033[2J\033[H")
         print("\n\n\n")
         print(f"  [ {CAT_NAME.capitalize()} ]---------------------------------------------------------------------+")
         print(
@@ -53,21 +76,14 @@ class NativeTerminalTUI:
         )
         print(f"  +-------------------------------------------------------------------------+")
 
-    def play_localized_hop(self):
-        frames = [
-            ["       ", "       ", " /\\_/\\ "],
-            ["       ", " /\\_/\\ ", " ( o.o )"],
-            [" /\\_/\\ ", " ( o.o )", " > ^ < "],
-        ]
-        frame_delay = 0.157
-        for frame in frames:
+    def play_sleeping_cat(self):
+        for frame_index in range(len(SLEEPING_CAT_FRAMES)):
             sys.stdout.write("\033[7A\033[G")
-            sys.stdout.write(f"   {frame[0]}   ( {self.cat_bubble.ljust(54)} )\n")
-            sys.stdout.write(f"  {frame[1]}  (                                                              )\n")
-            sys.stdout.write(f"   {frame[2]}  / \n")
-            sys.stdout.write("\033[4B")
+            self._write_mascot(frame_index)
+            sys.stdout.write("\033[2B")
             sys.stdout.flush()
-            time.sleep(frame_delay)
+            time.sleep(0.25)
+        self.mascot_frame = len(SLEEPING_CAT_FRAMES) - 1
 
     def draw_live_dashboard(self):
         cpu = psutil.cpu_percent()
@@ -80,11 +96,10 @@ class NativeTerminalTUI:
 
     def repaint_static_pose(self):
         sys.stdout.write("\033[7A\033[G")
-        sys.stdout.write(f"    /\\_/\\    ( {self.cat_bubble.ljust(54)} )\n")
-        sys.stdout.write(f"   ( o.o )  (                                                              )\n")
-        sys.stdout.write(f"   > ^ <  / \n")
-        sys.stdout.write("\033[4B")
+        self._write_mascot(self.mascot_frame)
+        sys.stdout.write("\033[2B")
         sys.stdout.flush()
+        self.mascot_frame = (self.mascot_frame + 1) % len(SLEEPING_CAT_FRAMES)
 
     def _print_explain_storyboard(self, storyboard: dict):
         title = storyboard.get("title") or "explain"
@@ -122,7 +137,7 @@ class NativeTerminalTUI:
         if self.webhook:
             self.webhook.start()
         self.draw_static_box()
-        self.play_localized_hop()
+        self.play_sleeping_cat()
 
         while True:
             self.draw_live_dashboard()
