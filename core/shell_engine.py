@@ -16,7 +16,7 @@ class PersistentShell:
                "$OutputEncoding = [System.Text.Encoding]::UTF8"] if sys.platform == "win32" else ["/bin/bash",
                                                                                                   "--login"]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     text=True, bufsize=1)
+                                     text=True, bufsize=1, cwd=os.getenv("LINT_WORKSPACE") or None)
         self.q = queue.Queue()
         self.personality = PersonalityEngine()
         self.tui_callback = tui_callback

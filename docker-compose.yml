@@ -9,10 +9,13 @@ services:
         required: false
     environment:
       OBSIDIAN_VAULT_PATH: /vault
+      LINT_WORKSPACE: /workspace
+      LINT_PROMPTS_FILE: /workspace/prompts.json
       WEBHOOK_HOST: 0.0.0.0
       WEBHOOK_PORT: ${WEBHOOK_PORT:-8765}
     ports:
       - "${WEBHOOK_BIND_ADDRESS:-127.0.0.1}:${WEBHOOK_PORT:-8765}:${WEBHOOK_PORT:-8765}"
     volumes:
+      - .:/workspace
       - "${OBSIDIAN_VAULT_PATH:-./vault}:/vault"
     command: ["python", "launcher.py"]

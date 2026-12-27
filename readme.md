@@ -5,7 +5,8 @@
 - **TUI mode** for terminal-first workflows, shell command execution, and agentic commands.
 - **GUI mode** for a floating desktop pet rendered with PyQt5.
 
-The project combines a persistent shell, optional LLM-powered editing flows, and a Raspberry Pi sandbox bridge for remote validation before local apply.
+The project combines a persistent shell, an LLM-powered local editor, and an
+optional legacy Raspberry Pi sandbox bridge.
 
 
 ## Project Layout
@@ -13,7 +14,7 @@ The project combines a persistent shell, optional LLM-powered editing flows, and
 ```text
 desktopPetLite/
 ├── anim/                  # Optional pet sprites
-├── core/                  # Runtime engines (shell, LLM, Pi bridge, config)
+├── core/                  # Runtime engines (shell, LLM, Obsidian, optional Pi bridge)
 ├── ui/                    # TUI and GUI entry components
 ├── launcher.py            # Main launcher (TUI default, GUI optional)
 ├── requirements.txt
@@ -38,7 +39,6 @@ pip install -r requirements-gui.txt
 
 4. Create `.env` from `ex.env` and populate required values:
    - `GROQ_API_KEY` and/or `GEMINI_API_KEY`
-   - `PI_PASSWORD` for Raspberry Pi sandbox workflows
    - Optional values (`CAT_NAME`, `DEFAULT_MOOD`, `OBSIDIAN_VAULT_PATH`)
    - `WEBHOOK_TOKEN` to enable the incoming instruction endpoint
    - `NONCODING_REPLY_WEBHOOK_URL` to receive short completion summaries
@@ -51,6 +51,9 @@ After applying a complete multi-file change, it runs the existing Python
 It does not run tests per file. Set `AGENT_RUN_TESTS=false` to disable this or
 adjust `AGENT_TEST_TIMEOUT_SECONDS` (default 120, maximum 600). Test failures are
 reported with a short output tail; generated changes remain available for review.
+The editor and test runner use the current workspace/runtime; no Raspberry Pi
+connection is involved. In Docker Compose, the repository is mounted at
+`/workspace`, so edits persist on the host and tests execute in the container.
 Edit `prompts.json` to change the chat, coding, test-guidance, daily-summary, or
 webhook-summary prompts; set `LINT_PROMPTS_FILE` to use a different JSON file.
 
@@ -76,7 +79,7 @@ TUI supports:
 
 - **Normal shell commands** (example: `git status`, `python -m pip list`)
 - **Agentic commands** routed through built-in command prefixes
-- **Sandbox controls** for remote Pi workflows
+- **Optional legacy sandbox controls** for Raspberry Pi workflows
 
 ### GUI Mode
 
@@ -96,7 +99,7 @@ Any command that does not match an agent command prefix is executed in the persi
 ### Custom Commands
 
 - `modify <instruction>`: run local multi-file LLM editing flow.
-- `sandbox <instruction>`: run Raspberry Pi sandbox agent loop.
+- `sandbox <instruction>`: run the optional Raspberry Pi sandbox agent loop (requires SSH setup).
 - `sandbox accept`: apply pending `.sandbox_mutations.json` changes from Pi to the local project.
 - `sandbox clear <confirmation phrase>`: clear remote sandbox workspace contents only when the confirmation phrase is exactly `confirm clear sandbox`.
 - `obsidian daily`: run Obsidian daily summary flow.
@@ -115,6 +118,10 @@ GUI mode now includes agent controls:
 Long-running agent tasks in GUI run in worker threads so the UI remains responsive.
 
 ## Raspberry Pi Agentic Sandbox
+
+This is an optional legacy feature; `modify` does not use it. It requires a
+reachable Raspberry Pi, trusted SSH host key, and `PI_PASSWORD` in `.env`.
+Use `modify <instruction>` for normal local/container-based coding and testing.
 
 The Raspberry Pi bridge (`core/pi_agent.py`) runs an iterative workflow:
 
@@ -151,6 +158,7 @@ Ensure the Raspberry Pi host key is trusted in local `known_hosts` before runnin
 - Remote cleanup only targets `/home/pi/sandbox/workspace`.
 - Local apply path checks reject writes that escape the repository root.
 - Sensitive values (API keys/passwords) are loaded from `.env` and should never be committed.
+- Docker Compose mounts the repository into the application container so edits and tests are not lost when the container exits.
 
 ## Docker Setup
 
@@ -167,6 +175,10 @@ The configured vault directory is mounted at `/vault` in the container. By
 default Compose uses `./vault`; set `OBSIDIAN_VAULT_PATH` in the shell or
 Compose `.env` file to mount an existing Linux vault. The webhook port is
 published on localhost by default.
+
+The project directory is mounted at `/workspace`; use `modify <instruction>`
+inside the TUI to make host-persistent edits and run the complete test suite
+inside the container. Shell commands also start in `/workspace`.
 
 To run the MCP server in Docker:
 ```bash
