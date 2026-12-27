@@ -2,7 +2,10 @@ import sys
 import os
 
 if __name__ == "__main__":
-    if "--gui" in sys.argv:
+    if "--mcp" in sys.argv:
+        from core.obsidian_mcp_server import serve_stdio
+        serve_stdio()
+    elif "--gui" in sys.argv:
         from ui.gui_pet import run_gui
         run_gui()
     else:

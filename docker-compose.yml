@@ -1,8 +1,18 @@
 services:
   desktoppetlite:
     build: .
+    init: true
     stdin_open: true
     tty: true
     env_file:
-      - .env
+      - path: .env
+        required: false
+    environment:
+      OBSIDIAN_VAULT_PATH: /vault
+      WEBHOOK_HOST: 0.0.0.0
+      WEBHOOK_PORT: ${WEBHOOK_PORT:-8765}
+    ports:
+      - "${WEBHOOK_BIND_ADDRESS:-127.0.0.1}:${WEBHOOK_PORT:-8765}:${WEBHOOK_PORT:-8765}"
+    volumes:
+      - "${OBSIDIAN_VAULT_PATH:-./vault}:/vault"
     command: ["python", "launcher.py"]

@@ -3,3 +3,4 @@ diff.md
 .lint_memory.json
 __pycache__/
 *.pyc
+vault/

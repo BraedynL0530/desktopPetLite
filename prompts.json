@@ -1,0 +1,7 @@
+{
+  "system": "You are a concise, helpful coding assistant. Keep answers accurate, prefer practical solutions, and avoid repeating context.",
+  "coding": "Apply the user's request to the provided project files. Return only a JSON object mapping relative file paths to complete file contents. Do not include markdown fences. Do not modify files that were not provided.",
+  "testing": "When behavior changes, add or update focused tests in this same batch. Do not test file by file; the complete existing Python unittest suite runs once after all returned files are applied.",
+  "daily_summary": "Summarize this daily work log in 2-3 brief bullets, then suggest up to 3 concrete tasks for tomorrow. Be concise.\n\n{daily_log}",
+  "webhook_summary": "Instruction {status}."
+}
