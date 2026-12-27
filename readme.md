@@ -8,10 +8,6 @@
 The project combines a persistent shell, optional LLM-powered editing flows, and a Raspberry Pi sandbox bridge for remote validation before local apply.
 
 
-#WARNING!!!
-currently this tui/gui does NOT have env safety as of now, i have fixed it modifying outside of scope but env is not safe do note it may accidently leak apikey untill next fix.
-this is gemni so likly safe and not maliuous but do know.
-
 ## Project Layout
 
 ```text
@@ -26,7 +22,7 @@ desktopPetLite/
 
 ## Environment Setup
 
-1. Install Python 3.10+.
+1. Install Python 3.10+ (Linux is supported).
 2. Create and activate a virtual environment.
 3. Install dependencies:
 
@@ -34,10 +30,29 @@ desktopPetLite/
 pip install -r requirements.txt
 ```
 
+For the optional PyQt GUI, install its additional dependency set:
+
+```bash
+pip install -r requirements-gui.txt
+```
+
 4. Create `.env` from `ex.env` and populate required values:
    - `GROQ_API_KEY` and/or `GEMINI_API_KEY`
    - `PI_PASSWORD` for Raspberry Pi sandbox workflows
-   - Optional UI/config values (`CAT_NAME`, `DEFAULT_MOOD`, `OBSIDIAN_VAULT_PATH`)
+   - Optional values (`CAT_NAME`, `DEFAULT_MOOD`, `OBSIDIAN_VAULT_PATH`)
+   - `WEBHOOK_TOKEN` to enable the incoming instruction endpoint
+   - `NONCODING_REPLY_WEBHOOK_URL` to receive short completion summaries
+
+The multi-file editor excludes environment files and hidden runtime data from model
+context. Its source context is capped by `AGENT_MAX_CONTEXT_CHARS` (default 30,000
+characters). Memory context is capped as well to avoid sending unnecessary history.
+After applying a complete multi-file change, it runs the existing Python
+`unittest` suite once (when code files changed and `tests/test*.py` files exist).
+It does not run tests per file. Set `AGENT_RUN_TESTS=false` to disable this or
+adjust `AGENT_TEST_TIMEOUT_SECONDS` (default 120, maximum 600). Test failures are
+reported with a short output tail; generated changes remain available for review.
+Edit `prompts.json` to change the chat, coding, test-guidance, daily-summary, or
+webhook-summary prompts; set `LINT_PROMPTS_FILE` to use a different JSON file.
 
 ## Run Modes
 
@@ -46,6 +61,16 @@ pip install -r requirements.txt
 ```bash
 python launcher.py
 ```
+
+### Obsidian MCP (stdio)
+
+The launcher can also run as an MCP server over standard input/output. Set
+`OBSIDIAN_VAULT_PATH` in `.env`, then configure your MCP client to run
+`python /path/to/desktopPetLite/launcher.py --mcp` with that environment value.
+The server provides note search, read, create/replace, and daily todo tools. It
+does not write MCP protocol output to stdout except for JSON-RPC responses.
+
+On Linux, use a vault path such as `/home/you/Documents/Obsidian/MyVault`.
 
 TUI supports:
 
@@ -59,7 +84,8 @@ TUI supports:
 python launcher.py --gui
 ```
 
-GUI mode requires a desktop session with display support and PyQt5-compatible runtime dependencies.
+GUI mode requires a desktop session with display support and dependencies from
+`requirements-gui.txt`.
 
 ## TUI Command Model
 
@@ -128,28 +154,42 @@ Ensure the Raspberry Pi host key is trusted in local `known_hosts` before runnin
 
 ## Docker Setup
 
-### Build
+Docker runs the TUI by default. Copy `ex.env` to `.env`; the Compose file also
+works without `.env` for non-LLM use.
 
-```bash
-docker build -t desktoppetlite .
-```
-
-### Run TUI
-
-```bash
-docker run --rm -it --env-file .env desktoppetlite
-```
-
-### Run with Compose
+### Build and run on Linux
 
 ```bash
 docker compose up --build
 ```
 
+The configured vault directory is mounted at `/vault` in the container. By
+default Compose uses `./vault`; set `OBSIDIAN_VAULT_PATH` in the shell or
+Compose `.env` file to mount an existing Linux vault. The webhook port is
+published on localhost by default.
+
+To run the MCP server in Docker:
+```bash
+docker compose run --rm -i desktoppetlite python launcher.py --mcp
+```
+
+To enable the instruction webhook, set a strong `WEBHOOK_TOKEN` in `.env`. The
+Compose service binds inside the container and publishes port 8765 on localhost;
+set `WEBHOOK_BIND_ADDRESS=0.0.0.0` only when intentionally exposing it to your
+network. Send `POST /instruction` with `Authorization: Bearer <token>` and JSON
+`{"instruction":"..."}`. If configured, `NONCODING_REPLY_WEBHOOK_URL` receives
+only a short completion status and never source code or model output.
+
+The native Linux launcher defaults the webhook to `127.0.0.1`; set
+`WEBHOOK_HOST=0.0.0.0` to intentionally accept connections from other devices.
+
 ## GUI in Docker (Limitations)
 
-GUI mode generally requires host display forwarding and platform-specific setup (X11/Wayland on Linux, additional tooling on macOS/Windows).  
-TUI mode is the recommended default inside containers.
+The default image is headless and intentionally omits PyQt. To build a GUI image,
+install `requirements-gui.txt` instead of `requirements.txt` in the Dockerfile;
+host display forwarding and platform-specific setup (X11/Wayland on Linux,
+additional tooling on macOS/Windows) are still required. TUI/MCP mode is the
+recommended default inside containers.
 
 ## IDE / Dev Container
 

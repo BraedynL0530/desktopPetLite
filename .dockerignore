@@ -1,0 +1,11 @@
+.git
+.idea
+.venv
+venv
+__pycache__
+*.py[cod]
+.env
+.lint_memory.json
+.lint_tui.lock
+repomix-output.xml
+vault
