@@ -4,3 +4,8 @@ diff.md
 __pycache__/
 *.pyc
 vault/
+projects/
+.codebase-memory/
+build/
+dist/
+*.spec

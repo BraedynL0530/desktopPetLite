@@ -1,4 +1,6 @@
 import json
+import os
+import tempfile
 import unittest
 from threading import Event
 from unittest.mock import patch
@@ -17,6 +19,10 @@ class FakeLLM:
         self.instructions.append(instruction)
         self.started.set()
         return "Success: Modified 1 codebase targets."
+
+    def ask_cat(self, instruction):
+        self.started.set()
+        return f"reply: {instruction}"
 
 
 class TestInstructionWebhook(unittest.TestCase):
@@ -48,12 +54,83 @@ class TestInstructionWebhook(unittest.TestCase):
                 timeout=2,
             )
             self.assertEqual(accepted.status_code, 202)
-            self.assertEqual(accepted.json(), {"accepted": True})
+            self.assertTrue(accepted.json()["accepted"])
+            job_id = accepted.json()["job_id"]
             self.assertTrue(client.started.wait(2))
             self.assertTrue(prompt_received.wait(2))
             self.assertEqual(client.instructions, ["change the app"])
+            job = requests.get(
+                base_url + f"/jobs/{job_id}",
+                headers={"Authorization": "Bearer secret"},
+                timeout=2,
+            ).json()
+            self.assertEqual(job["status"], "completed")
+            self.assertIn("Success:", job["result"])
         finally:
             webhook.close()
+
+    def test_chat_webhook_returns_completed_reply_by_job_id(self):
+        client = FakeLLM()
+        webhook = InstructionWebhook(client, host="127.0.0.1", port=0, token="secret")
+        webhook.start()
+        base_url = f"http://127.0.0.1:{webhook.address[1]}"
+        try:
+            response = requests.post(
+                base_url + "/chat",
+                headers={"Authorization": "Bearer secret"},
+                json={"instruction": "hello"},
+                timeout=2,
+            )
+            self.assertEqual(response.status_code, 202)
+            job_id = response.json()["job_id"]
+            self.assertTrue(client.started.wait(2))
+            for _ in range(20):
+                job = requests.get(
+                    base_url + f"/jobs/{job_id}",
+                    headers={"Authorization": "Bearer secret"},
+                    timeout=2,
+                ).json()
+                if job["status"] != "running" and job["status"] != "queued":
+                    break
+                Event().wait(0.02)
+            self.assertEqual(job["status"], "completed")
+            self.assertEqual(job["result"], "reply: hello")
+        finally:
+            webhook.close()
+
+    def test_project_webhook_stays_inside_projects_root(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            webhook = InstructionWebhook(
+                FakeLLM(),
+                host="127.0.0.1",
+                port=0,
+                token="secret",
+                workspace_root=workspace,
+            )
+            webhook.start()
+            base_url = f"http://127.0.0.1:{webhook.address[1]}"
+            try:
+                headers = {"Authorization": "Bearer secret"}
+                created = requests.post(
+                    base_url + "/projects",
+                    headers=headers,
+                    json={"name": "new-project"},
+                    timeout=2,
+                )
+                self.assertEqual(created.status_code, 201)
+                self.assertTrue(
+                    os.path.isdir(os.path.join(workspace, "projects", "new-project"))
+                )
+                rejected = requests.post(
+                    base_url + "/projects",
+                    headers=headers,
+                    json={"name": "../outside"},
+                    timeout=2,
+                )
+                self.assertEqual(rejected.status_code, 400)
+                self.assertFalse(os.path.exists(os.path.join(workspace, "outside")))
+            finally:
+                webhook.close()
 
     def test_rejects_invalid_instruction_body(self):
         webhook = InstructionWebhook(FakeLLM(), host="127.0.0.1", port=0, token="secret")

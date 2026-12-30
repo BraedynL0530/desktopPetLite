@@ -4,18 +4,32 @@ services:
     init: true
     stdin_open: true
     tty: true
+    user: "${DESKTOPPET_UID:-1000}:${DESKTOPPET_GID:-1000}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 1g
+    cpus: 1.5
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
     env_file:
       - path: .env
         required: false
     environment:
       OBSIDIAN_VAULT_PATH: /vault
       LINT_WORKSPACE: /workspace
+      LINT_LOCK_FILE: /tmp/.lint_tui.lock
+      LINT_MEMORY_FILE: /tmp/lint-memory.json
       LINT_PROMPTS_FILE: /workspace/prompts.json
+      HOME: /tmp
       WEBHOOK_HOST: 0.0.0.0
       WEBHOOK_PORT: ${WEBHOOK_PORT:-8765}
     ports:
       - "${WEBHOOK_BIND_ADDRESS:-127.0.0.1}:${WEBHOOK_PORT:-8765}:${WEBHOOK_PORT:-8765}"
     volumes:
-      - .:/workspace
-      - "${OBSIDIAN_VAULT_PATH:-./vault}:/vault"
+      - .:/workspace:rw
+      - "${OBSIDIAN_VAULT_PATH:-./vault}:/vault:rw"
     command: ["python", "launcher.py"]

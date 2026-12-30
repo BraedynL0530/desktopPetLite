@@ -42,6 +42,13 @@ pip install -r requirements-gui.txt
    - Optional values (`CAT_NAME`, `DEFAULT_MOOD`, `OBSIDIAN_VAULT_PATH`)
    - `WEBHOOK_TOKEN` to enable the incoming instruction endpoint
    - `NONCODING_REPLY_WEBHOOK_URL` to receive short completion summaries
+   - `AGENT_SECURITY_MODE=strict` for conservative sensitive-name filtering
+
+The standalone settings window is available with `python launcher.py --settings`
+or `python settings_app.py`. It saves secrets without displaying them and uses
+`~/.config/desktopPetLite/.env` on Linux or `%APPDATA%\desktopPetLite\.env` for
+packaged apps; local Python development continues to use `.env` in the current
+project directory. Settings take effect after restart.
 
 The multi-file editor excludes environment files and hidden runtime data from model
 context. Its source context is capped by `AGENT_MAX_CONTEXT_CHARS` (default 30,000
@@ -79,6 +86,7 @@ TUI supports:
 
 - **Normal shell commands** (example: `git status`, `python -m pip list`)
 - **Agentic commands** routed through built-in command prefixes
+- **Safe video opening** with `video <project-relative-file>` or an HTTPS YouTube/Vimeo link
 - **Optional legacy sandbox controls** for Raspberry Pi workflows
 
 ### GUI Mode
@@ -99,6 +107,23 @@ directories; output paths are project-root-relative and writes are blocked
 outside the detected/configured root. The root is found from the repository
 when launched in a subdirectory, or can be explicitly set with
 `LINT_WORKSPACE`.
+`Create project` makes and selects a project below `<workspace>/projects`
+(or `LINT_PROJECTS_ROOT`, which must remain inside `LINT_WORKSPACE`). Project
+tasks are confirmed and run asynchronously; you can submit more prompts or
+tests while one is running, then choose `View last result`. Tests and shell
+commands require confirmation. Manual shell commands run with your user
+permissions and are not restricted to the project directory.
+Agent context and mutations reject workspace escapes, Windows drive/UNC paths,
+alternate data streams, linked files, and sensitive files such as `.env*`,
+SSH/cloud credentials, private keys, certificates, and strict-mode filenames
+containing secret/token/password hints. Filesystem roots, common operating
+system directories, and sensitive configuration directories cannot be selected
+as project roots. Secret-bearing environment variables are removed before tests
+run. This does not sandbox arbitrary test code or user-confirmed shell commands
+on the host.
+The optional `video` command only accepts project-relative video files or
+HTTPS YouTube/Vimeo links. It opens local files in the system's default player
+or remote links in the browser; it does not install or invoke `yt-dlp`.
 The sleeping-cat logo flicks its tail at randomized intervals while idle and
 does a short up/neutral/down/neutral animation when a prompt arrives.
 
@@ -109,6 +134,7 @@ Any command that does not match an agent command prefix is executed in the persi
 ### Custom Commands
 
 - `modify <instruction>`: run local multi-file LLM editing flow.
+- `project create <name>`: create and switch to a new project workspace.
 - `sandbox <instruction>`: run the optional Raspberry Pi sandbox agent loop (requires SSH setup).
 - `sandbox accept`: apply pending `.sandbox_mutations.json` changes from Pi to the local project.
 - `sandbox clear <confirmation phrase>`: clear remote sandbox workspace contents only when the confirmation phrase is exactly `confirm clear sandbox`.
@@ -201,8 +227,54 @@ To enable the instruction webhook, set a strong `WEBHOOK_TOKEN` in `.env`. The
 Compose service binds inside the container and publishes port 8765 on localhost;
 set `WEBHOOK_BIND_ADDRESS=0.0.0.0` only when intentionally exposing it to your
 network. Send `POST /instruction` with `Authorization: Bearer <token>` and JSON
-`{"instruction":"..."}`. If configured, `NONCODING_REPLY_WEBHOOK_URL` receives
-only a short completion status and never source code or model output.
+`{"instruction":"..."}` to start an edit, or `POST /chat` with the same JSON
+shape for a chat reply. Both return `202` with a `job_id`; poll the authenticated
+`GET /jobs/<job_id>` endpoint for `queued`, `running`, `completed`, or `failed`
+status and the final result. Only one job runs at a time. Create managed
+workspaces with authenticated `POST /projects` and `{"name":"my-project"}`,
+then pass `"project":"my-project"` to `/instruction` to constrain file changes
+to that project. Job results are process-local and the newest 100 are retained.
+If configured, `NONCODING_REPLY_WEBHOOK_URL` receives only a short completion
+status and never source code or model output.
+
+Agent file reads and writes stay within the selected workspace, and managed
+projects cannot be created outside the configured workspace. This is a path
+boundary, not an operating-system sandbox: project tests execute project code
+with the app's permissions. Keep the webhook token private and bind the
+webhook to localhost unless network access is intentional.
+
+The Docker image runs as an unprivileged user with a read-only root filesystem,
+dropped Linux capabilities, `no-new-privileges`, a bounded process count, and a
+small no-exec `/tmp`. Only `/workspace` and the configured `/vault` are mounted
+writable. Set `DESKTOPPET_UID` and `DESKTOPPET_GID` to the host account IDs when
+the container needs to edit bind-mounted project files, for example:
+
+```bash
+DESKTOPPET_UID="$(id -u)" DESKTOPPET_GID="$(id -g)" docker compose up --build
+```
+
+The workspace mount remains writable so agent edits persist. Docker hardening
+limits container privileges but does not make project test code safe to run
+against files in a writable bind mount.
+
+### Optional codebase-memory-mcp context
+
+Install the `codebase-memory-mcp` executable separately, then set
+`CODEBASE_MEMORY_MCP_COMMAND=codebase-memory-mcp` in `.env` to enable its local
+stdio MCP server for project tasks. The agent indexes only the selected project
+and uses its code search results to prioritize relevant files, reducing broad
+source context when useful. `CBM_ALLOWED_ROOT` is set to the selected workspace
+for the MCP subprocess. If the command is unavailable or search yields no
+matching project files, the agent falls back to its normal bounded file context;
+no MCP package is required for the rest of the app.
+
+### Linux and Windows executables
+
+The `Build desktop applications` GitHub Actions workflow creates platform-native
+`desktopPetLite` (TUI) and `desktopPetLite-settings` executables for Linux and
+Windows. Builds run on pull requests and version tags; their artifacts are
+available from the workflow run for 14 days. The settings executable uses the
+standard-library Tk interface and does not require Electron or PyQt.
 
 The native Linux launcher defaults the webhook to `127.0.0.1`; set
 `WEBHOOK_HOST=0.0.0.0` to intentionally accept connections from other devices.
