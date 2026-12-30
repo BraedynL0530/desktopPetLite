@@ -9,6 +9,7 @@ class FakeScreen:
         self.lines = []
         self.attributes = []
         self.snapshots = []
+        self.keys = []
 
     def erase(self):
         self.lines = []
@@ -27,6 +28,15 @@ class FakeScreen:
 
     def refresh(self):
         self.snapshots.append([line for _, _, line in self.lines])
+
+    def getch(self):
+        return self.keys.pop(0)
+
+    def move(self, _row, _column):
+        pass
+
+    def clrtoeol(self):
+        pass
 
 
 class TestInteractiveTui(unittest.TestCase):
@@ -71,6 +81,15 @@ class TestInteractiveTui(unittest.TestCase):
                 SLEEPING_CAT_FRAMES[0].splitlines()[1],
             ],
         )
+
+    def test_risky_action_confirmation_requires_explicit_yes(self):
+        tui = NativeTerminalTUI.__new__(NativeTerminalTUI)
+        tui.projects = type("Projects", (), {"projects_root": "/project/projects"})()
+        screen = FakeScreen()
+        screen.keys = [ord("n"), ord("y")]
+
+        self.assertFalse(tui._confirm_risky_action(screen, "Run project tests"))
+        self.assertTrue(tui._confirm_risky_action(screen, "Run project tests"))
 
 
 if __name__ == "__main__":

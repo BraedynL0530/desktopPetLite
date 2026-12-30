@@ -1,0 +1,51 @@
+name: Build desktop applications
+
+on:
+  pull_request:
+    branches: [master]
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            data_separator: ":"
+          - os: windows-latest
+            data_separator: ";"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements.txt
+      - name: Install build dependencies
+        run: python -m pip install -r requirements.txt "pyinstaller==6.22.3"
+      - name: Build TUI executable
+        run: >-
+          python -m PyInstaller --clean --noconfirm --onefile --console
+          --name desktopPetLite
+          --add-data "prompts.json${{ matrix.data_separator }}."
+          desktop_pet.py
+      - name: Build settings executable
+        run: >-
+          python -m PyInstaller --clean --noconfirm --onefile --windowed
+          --name desktopPetLite-settings
+          --add-data "prompts.json${{ matrix.data_separator }}."
+          settings_app.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: desktopPetLite-${{ matrix.os }}
+          path: |
+            dist/desktopPetLite*
+          if-no-files-found: error
+          retention-days: 14

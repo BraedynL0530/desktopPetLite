@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import stat
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -8,14 +9,24 @@ import requests
 from core.config import (
     AGENT_MAX_CONTEXT_CHARS,
     AGENT_RUN_TESTS,
+    AGENT_SECURITY_MODE,
     AGENT_TEST_TIMEOUT_SECONDS,
+    CODEBASE_MEMORY_MCP_COMMAND,
+    LINT_PROJECTS_ROOT,
     GROQ_API_KEY,
     GEMINI_API_KEY,
 )
+from core.codebase_memory import find_codebase_memory_context
 from core.memory_store import LintMemoryStore
 from core.prompt_config import load_prompts
+from core.security import is_sensitive_path, workspace_is_safe_for_codebase_mcp
 from core.test_runner import TestRunResult, run_workspace_tests
-from core.workspace import find_project_root, is_within_workspace, resolve_workspace_path
+from core.workspace import (
+    find_project_root,
+    is_protected_system_path,
+    is_within_workspace,
+    resolve_workspace_path,
+)
 
 
 class LintLLMClient:
@@ -294,32 +305,70 @@ class LintLLMClient:
         t = re.sub(r"[^a-z0-9]+", "_", t).strip("_")
         return t[:80] if t else "note"
 
-    def run_multi_file_agent(self, instruction: str) -> str:
+    def run_multi_file_agent(
+        self, instruction: str, workspace_root: Optional[str] = None
+    ) -> str:
         if not self.gemini_key:
             return "Error: Gemini API key is required to modify workspace files."
 
-        workspace_root = find_project_root(
-            os.getcwd(), os.getenv("LINT_WORKSPACE")
+        workspace_root = (
+            os.path.realpath(workspace_root)
+            if workspace_root
+            else find_project_root(os.getcwd(), os.getenv("LINT_WORKSPACE"))
         )
+        if is_protected_system_path(workspace_root):
+            return "Error: Refusing to modify a protected system directory."
         allowed_extensions = {
             ".css", ".html", ".js", ".json", ".md", ".py", ".sh", ".sql",
             ".toml", ".ts", ".tsx", ".txt", ".yaml", ".yml",
         }
         excluded_dirs = {
             ".git", ".idea", ".venv", "__pycache__", "build", "dist",
-            "node_modules", "venv", "vault",
+            ".codebase-memory", "node_modules", "projects", "venv", "vault",
         }
+        managed_projects_root = LINT_PROJECTS_ROOT or os.path.join(
+            workspace_root, "projects"
+        )
+        if not os.path.isabs(managed_projects_root):
+            managed_projects_root = os.path.join(workspace_root, managed_projects_root)
+        managed_projects_root = os.path.realpath(managed_projects_root)
+        exclude_managed_projects = (
+            os.path.normcase(managed_projects_root) != os.path.normcase(workspace_root)
+            and is_within_workspace(workspace_root, managed_projects_root)
+        )
         excluded_files = {
             ".env", "ex.env", ".lint_memory.json", ".sandbox_mutations.json",
         }
         project_files = {}
         candidates = []
         for root, dirs, files in os.walk(workspace_root):
-            dirs[:] = sorted(d for d in dirs if d not in excluded_dirs)
+            if exclude_managed_projects and is_within_workspace(
+                managed_projects_root, root
+            ):
+                dirs[:] = []
+                continue
+            dirs[:] = sorted(
+                d for d in dirs
+                if d not in excluded_dirs
+                and not is_sensitive_path(
+                    os.path.relpath(
+                        os.path.join(root, d), workspace_root
+                    ).replace(os.sep, "/"),
+                    AGENT_SECURITY_MODE,
+                )
+                and not (
+                    exclude_managed_projects
+                    and is_within_workspace(
+                        managed_projects_root, os.path.join(root, d)
+                    )
+                )
+            )
             for name in files:
                 path = os.path.join(root, name)
+                relative_path = os.path.relpath(path, workspace_root).replace(os.sep, "/")
                 if (
-                    name.lower() in excluded_files
+                    is_sensitive_path(relative_path, AGENT_SECURITY_MODE)
+                    or name.lower() in excluded_files
                     or name.lower().startswith(".env")
                     or name.endswith((".lock", ".pyc"))
                 ):
@@ -331,6 +380,19 @@ class LintLLMClient:
                     candidates.append(path)
 
         candidates.sort(key=lambda path: (os.path.splitext(path)[1] != ".py", path))
+        memory_matches = set()
+        if (
+            CODEBASE_MEMORY_MCP_COMMAND
+            and workspace_is_safe_for_codebase_mcp(workspace_root)
+        ):
+            memory_matches = find_codebase_memory_context(
+                CODEBASE_MEMORY_MCP_COMMAND, workspace_root, instruction, candidates
+            )
+        if memory_matches:
+            candidates = sorted(
+                memory_matches,
+                key=lambda path: (os.path.splitext(path)[1] != ".py", path),
+            )
         context_parts = []
         context_chars = 0
         for path in candidates:
@@ -338,6 +400,9 @@ class LintLLMClient:
                 continue
             relative_path = os.path.relpath(path, workspace_root).replace(os.sep, "/")
             try:
+                file_stat = os.stat(path, follow_symlinks=False)
+                if not stat.S_ISREG(file_stat.st_mode) or file_stat.st_nlink != 1:
+                    continue
                 with open(path, "r", encoding="utf-8") as handle:
                     content = handle.read(12001)
             except (OSError, UnicodeDecodeError):
@@ -401,6 +466,8 @@ class LintLLMClient:
                     part in {"", ".", ".."} for part in normalized.split("/")
                 ):
                     return f"Error: Refusing unsafe workspace path: {filepath}"
+                if is_sensitive_path(normalized, AGENT_SECURITY_MODE):
+                    return f"Error: Refusing to modify a sensitive file: {filepath}"
                 if any(part in excluded_dirs for part in normalized.split("/")):
                     return f"Error: Refusing excluded project path: {filepath}"
                 if (
@@ -418,6 +485,10 @@ class LintLLMClient:
                 except ValueError:
                     return f"Error: Refusing unsafe workspace path: {filepath}"
                 relative_target = os.path.relpath(target, workspace_root).replace(os.sep, "/")
+                if os.path.exists(target):
+                    target_stat = os.stat(target, follow_symlinks=False)
+                    if not stat.S_ISREG(target_stat.st_mode) or target_stat.st_nlink != 1:
+                        return f"Error: Refusing to modify linked or non-regular file: {filepath}"
                 if os.path.exists(target) and relative_target not in project_files:
                     return f"Error: Refusing to modify a file outside the model context: {filepath}"
                 validated_mutations.append((target, content))

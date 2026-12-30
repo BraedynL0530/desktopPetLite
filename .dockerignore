@@ -9,3 +9,8 @@ __pycache__
 .lint_tui.lock
 repomix-output.xml
 vault
+projects
+.codebase-memory
+dist
+build
+*.spec

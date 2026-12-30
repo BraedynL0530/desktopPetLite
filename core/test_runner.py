@@ -4,6 +4,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.security import sanitized_child_environment
+
 
 @dataclass(frozen=True)
 class TestRunResult:
@@ -32,6 +34,7 @@ def run_workspace_tests(workspace_root: str, timeout_seconds: int = 120) -> Test
             text=True,
             timeout=timeout,
             check=False,
+            env=sanitized_child_environment(),
         )
     except subprocess.TimeoutExpired as exc:
         return TestRunResult(
